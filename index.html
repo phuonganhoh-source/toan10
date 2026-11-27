@@ -2461,7 +2461,12 @@ REV.c9 = {
 
 /* ================= CORE: tiện ích, dữ liệu, chấm điểm ================= */
 const TEACHER_NAME = 'Trần Phương Anh';
-const DEFAULT_SETTINGS = { appName: 'Toán 10 – Cô Phương Anh', school: '', teacherName: TEACHER_NAME, pinHash: '', allowGuest: false, defaultHidden: true };
+const DEFAULT_SETTINGS = { appName: 'Toán 10 – Cô Phương Anh', school: '', teacherName: TEACHER_NAME, passHash: '', allowGuest: false, defaultHidden: true };
+/* Tài khoản giáo viên duy nhất: chỉ lưu mã băm (không lưu email/mật khẩu dạng chữ trong mã nguồn) */
+const TEACHER_EMAIL_HASH = '656158fe344e0d126ab0db8e7779c9861bf0c800002fbc8875ef88eafaa6aa76';
+const DEFAULT_PASS_HASH = 'b231b14a543394a7e7e224fa23b59907d963cfe119ac96337004cf4c9944263a';
+/* Cấu hình EmailJS để gửi mã khôi phục về Gmail của cô (điền sau khi cô tạo tài khoản EmailJS) */
+const EMAILJS_DEFAULT = { service: '', template: '', key: '' };
 const LEVELS = [[0, 'Hạt giống'], [100, 'Mầm xanh'], [300, 'Ngôi sao nhỏ'], [600, 'Ngôi sao sáng'], [1000, 'Siêu sao Toán học']];
 const LV_NAME = { 1: 'Nhận biết', 2: 'Thông hiểu', 3: 'Vận dụng' };
 const TYPE_NAME = { mcq: 'Trắc nghiệm', tf: 'Đúng/Sai', short: 'Trả lời ngắn', match: 'Ghép nối', order: 'Sắp xếp', essay: 'Tự luận' };
@@ -2788,6 +2793,7 @@ const IC = {
   flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2M17 6l3 3M14.5 8.5l2.5 2.5"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'
 };
 const ic = (n, s = 22, fill) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${fill ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
@@ -2834,12 +2840,13 @@ function qHTML(q, st, n) {
     const a = ans || {};
     body = `<textarea class="inp" data-act="essay" placeholder="Trình bày lời giải…" ${lock ? 'disabled' : ''}>${esc(a.text || '')}</textarea>
       ${a.img ? `<img src="${a.img}" alt="Ảnh bài làm" style="margin-top:8px;border-radius:10px;border:1px solid var(--line);max-height:320px">` : ''}
-      ${!lock && mode === 'exam' ? `<label class="btn sec sm" style="margin-top:8px">${a.img ? 'Chụp lại ảnh' : 'Chụp / chọn ảnh bài làm'}<input type="file" accept="image/*" capture="environment" data-act="img" hidden></label>` : ''}`;
+      ${!lock && (mode === 'exam' || mode === 'practice') ? `<label class="btn sec sm" style="margin-top:8px">${a.img ? 'Chụp lại ảnh' : 'Chụp / chọn ảnh bài làm'}<input type="file" accept="image/*" capture="environment" data-act="img" hidden></label>` : ''}`;
   }
   let fb = '';
   if (mode === 'practice' && st.checked) {
     const f = gradeFrac(q, ans);
-    if (f === null) fb = `<div class="fb sol"><b class="h">Lời giải tham khảo</b>${q.s || ''}</div>`;
+    if (f === null) fb = (st.ai ? aiResultHtml(st.ai) : AI.has() ? `<div class="row" style="margin-top:10px"><button class="btn star sm" data-act="ai">${ic('key', 16)} Nhờ AI chấm bài này</button></div>` : `<p class="small muted" style="margin-top:8px">Muốn AI chấm điểm và nhận xét bài tự luận? <button class="btn ghost sm" data-aikey>Bật AI chấm bài</button></p>`)
+      + `<div class="fb sol"><b class="h">Lời giải tham khảo</b>${q.s || ''}</div>`;
     else fb = `<div class="fb ${f === 1 ? 'ok' : 'no'}"><b class="h">${f === 1 ? 'Chính xác!' : f > 0 ? `Đúng một phần (${Math.round(f * 100)}%)` : 'Chưa đúng'}</b>${q.s ? q.s : ''}</div>`;
   }
   if (mode === 'review' && st.showSol && q.s) fb = `<div class="fb sol"><b class="h">Lời giải</b>${q.s}</div>`;
@@ -2857,7 +2864,7 @@ function bindQ(root, getSt, setAns, onAct) {
     if (act === 'opt') { setAns(qid, +b.dataset.v, true); }
     else if (act === 'tf') { const a = Array.isArray(st.ans) ? st.ans.slice() : [null, null, null, null]; a[+b.dataset.row] = b.dataset.v === '1'; setAns(qid, a, true); }
     else if (act === 'up' || act === 'dn') { const cur = Array.isArray(st.ans) ? st.ans.slice() : (st.perm || q.items.map((_, i) => i)).slice(); const p = +b.dataset.pos, t = act === 'up' ? p - 1 : p + 1;[cur[p], cur[t]] = [cur[t], cur[p]]; setAns(qid, cur, true); }
-    else if (['check', 'hint', 'retry'].includes(act)) onAct && onAct(qid, act);
+    else if (['check', 'hint', 'retry', 'ai'].includes(act)) onAct && onAct(qid, act);
   });
   root.addEventListener('input', e => {
     const el = e.target; const act = el.dataset && el.dataset.act; if (!act) return; const qid = qOf(el); if (!qid) return;
@@ -2901,8 +2908,9 @@ function practiceSet(container, qs, opts) {
     const done = qs.filter(q => state[q.id].checked).length; const sum = $('.psum', container);
     if (sum) {
       if (done === qs.length && qs.length) {
-        const pts = qs.reduce((s, q) => s + (gradeFrac(q, state[q.id].ans) ?? 1), 0);
-        const sc = opts.score ? round025(qs.reduce((s, q) => s + (gradeFrac(q, state[q.id].ans) ?? 1) * qPts(q), 0) / qs.reduce((s, q) => s + qPts(q), 0) * 10) : null;
+        const fr = q => { const a = state[q.id].ai; if (q.t === 'essay' && a && a.max) return a.score / a.max; return gradeFrac(q, state[q.id].ans) ?? 1; };
+        const pts = qs.reduce((s, q) => s + fr(q), 0);
+        const sc = opts.score ? round025(qs.reduce((s, q) => s + fr(q) * qPts(q), 0) / qs.reduce((s, q) => s + qPts(q), 0) * 10) : null;
         sum.innerHTML = `<div class="card flat" style="text-align:center">${sc != null ? `<div class="small muted">Điểm bài luyện tập</div><div class="bigscore" style="font-size:48px;margin:4px 0">${fmtScore(sc)}<span class="muted" style="font-size:20px">/10</span></div>` : ''}<b style="font-size:17px">Hoàn thành ${qs.length}/${qs.length} câu — đúng ${fmtScore(pts)} câu</b><p class="muted small">${opts.doneNote || ''}</p><button class="btn sec sm" data-redo>Làm lại toàn bộ (trộn đáp án)</button></div>`;
         if (sc != null && sc >= 8 && !state.__fx) { state.__fx = true; setTimeout(confetti, 150); }
         if (!state.__awarded) { state.__awarded = true; opts.onDone && opts.onDone(pts, qs.length); }
@@ -2913,11 +2921,212 @@ function practiceSet(container, qs, opts) {
     const st = state[id]; const q = getQ(id);
     if (act === 'check') { if (q.t !== 'essay' && !isAnswered(q, st.ans) && q.t !== 'order') { toast('Hãy trả lời trước khi kiểm tra.'); return; } if (q.t === 'order' && !Array.isArray(st.ans)) st.ans = st.perm; st.checked = true; const f = gradeFrac(q, st.ans); if (f !== null) beep(f === 1); }
     if (act === 'hint') st.showHint = true;
-    if (act === 'retry') { st.checked = false; st.ans = undefined; st.showHint = false; }
+    if (act === 'retry') { st.checked = false; st.ans = undefined; st.showHint = false; st.ai = null; }
+    if (act === 'ai') {
+      if (st.ai && st.ai.loading) return;
+      st.ai = { loading: true };
+      AI.grade(q, st.ans).then(r => { st.ai = r; beep(r.score >= r.max * 0.5); }).catch(e => { st.ai = { error: (e && e.message) || 'Không chấm được.' }; }).finally(() => draw(id));
+    }
     draw(id);
   });
   container.addEventListener('click', e => { if (e.target.closest('[data-redo]')) { qs.forEach(q => { const p = state[q.id].perm; state[q.id] = { mode: 'practice', perm: p ? shuffle(p) : null }; }); state.__awarded = false; state.__fx = false; draw(); container.scrollIntoView({ block: 'start' }); } });
   draw();
+}
+
+/* ================= AI CHẤM BÀI (Google Gemini – khoá API của người dùng) =================
+   Khoá chỉ lưu trong trình duyệt của máy đang dùng (localStorage), gửi thẳng tới máy chủ Google. */
+const AI_KEY_URL = 'https://aistudio.google.com/app/apikey';
+const AI_MODELS = [['gemini-2.5-flash', 'Gemini 2.5 Flash (khuyên dùng)'], ['gemini-2.5-flash-lite', 'Gemini 2.5 Flash-Lite (nhanh, tiết kiệm)'], ['gemini-2.0-flash', 'Gemini 2.0 Flash']];
+const AI = {
+  key() { return LS.get('toan10_ai_key', '') || ''; },
+  model() { return LS.get('toan10_ai_model', AI_MODELS[0][0]); },
+  has() { return /^\S{20,}$/.test(this.key()); },
+  masked() { const k = this.key(); return k ? k.slice(0, 6) + '••••••' + k.slice(-4) : ''; },
+  save(k, m) { LS.set('toan10_ai_key', String(k || '').trim()); if (m) LS.set('toan10_ai_model', m); },
+  clear() { LS.del('toan10_ai_key'); },
+  async call(parts, opts) {
+    if (!this.has()) throw { code: 'no_key', message: 'Chưa có khoá AI.' };
+    const model = (opts && opts.model) || this.model();
+    let res;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.key() },
+        body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } })
+      });
+    } catch (e) { throw { code: 'network', message: 'Không kết nối được tới Google AI. Hãy kiểm tra mạng. (Tính năng AI chỉ chạy trên bản website, ví dụ link Vercel; không chạy trong link Claude.)' }; }
+    let data = null; try { data = await res.json(); } catch (e) { }
+    if (!res.ok) {
+      const msg = (data && data.error && data.error.message) || '';
+      if (res.status === 400 && /API key/i.test(msg)) throw { code: 'bad_key', message: 'Khoá AI không hợp lệ. Hãy kiểm tra lại khoá đã dán.' };
+      if (res.status === 403) throw { code: 'bad_key', message: 'Khoá AI bị từ chối (chưa bật quyền hoặc đã bị xoá). Hãy tạo khoá mới trên AI Studio.' };
+      if (res.status === 404) throw { code: 'model', message: 'Mô hình AI không khả dụng với khoá này. Hãy chọn mô hình khác trong phần Khoá AI.' };
+      if (res.status === 429) throw { code: 'quota', message: 'Đã hết lượt dùng AI miễn phí trong lúc này. Hãy đợi ít phút rồi thử lại.' };
+      throw { code: 'http', message: 'Google AI báo lỗi (' + res.status + '). ' + msg.slice(0, 160) };
+    }
+    const text = ((((data || {}).candidates || [])[0] || {}).content || {}).parts ? data.candidates[0].content.parts.map(p => p.text || '').join('') : '';
+    if (!text) throw { code: 'empty', message: 'AI không trả lời (có thể nội dung bị chặn). Hãy thử lại.' };
+    try { return JSON.parse(text.replace(/^```(?:json)?|```$/g, '').trim()); } catch (e) { throw { code: 'parse', message: 'AI trả lời không đúng định dạng. Hãy thử lại.' }; }
+  },
+  async test() { const r = await this.call([{ text: 'Trả về đúng JSON: {"ok": true}' }]); if (!r || r.ok !== true) throw { code: 'parse', message: 'AI phản hồi chưa đúng.' }; return true; },
+  /* Chấm một câu tự luận: trả về {score, max, feedback, steps} */
+  async grade(q, ans, max) {
+    max = max || qPts(q);
+    const text = (ans && ans.text || '').trim(); const img = ans && ans.img;
+    if (!text && !img) throw { code: 'empty_ans', message: 'Bài làm đang trống. Hãy gõ lời giải hoặc chụp ảnh bài làm.' };
+    const prompt = `Bạn là giáo viên Toán lớp 10 (SGK Kết nối tri thức, Việt Nam), chấm bài tự luận công bằng, chính xác, nhẹ nhàng.
+ĐỀ BÀI (LaTeX đặt giữa dấu $): ${stripHtml(q.q)}
+LỜI GIẢI THAM KHẢO: ${stripHtml(q.s || '(không có)')}
+ĐIỂM TỐI ĐA: ${max}
+BÀI LÀM CỦA HỌC SINH (dạng gõ): ${text || '(không gõ, xem ảnh đính kèm)'}
+${img ? 'Ảnh bài làm viết tay của học sinh được đính kèm.' : ''}
+Yêu cầu: so sánh bài làm với lời giải tham khảo; chấp nhận cách giải khác nếu đúng. Cho điểm theo bước làm đúng, làm tròn đến 0,25. Nếu bài làm không liên quan đề bài thì cho 0 điểm.
+Chỉ trả về JSON đúng dạng: {"score": số từ 0 đến ${max}, "feedback": "nhận xét 2–4 câu bằng tiếng Việt, chỉ ra chỗ đúng, chỗ sai và cách sửa", "steps": ["các bước học sinh làm đúng hoặc sai, ngắn gọn"]}`;
+    const parts = [{ text: prompt }];
+    if (img) { const m = /^data:(image\/[\w+.-]+);base64,(.+)$/.exec(img); if (m) parts.push({ inline_data: { mime_type: m[1], data: m[2] } }); }
+    const r = await this.call(parts);
+    let s = parseFloat(String(r.score).replace(',', '.')); if (isNaN(s)) s = 0;
+    s = Math.min(max, Math.max(0, Math.round(s * 4) / 4));
+    return { score: s, max, feedback: String(r.feedback || ''), steps: Array.isArray(r.steps) ? r.steps.map(String).slice(0, 6) : [] };
+  }
+};
+function stripHtml(h) { const d = document.createElement('div'); d.innerHTML = String(h || '').replace(/<br\s*\/?>/gi, '\n'); return d.textContent.replace(/\s+\n/g, '\n').trim(); }
+
+/* Màn hướng dẫn lấy khoá từ Google AI Studio */
+function openAiKey(onSaved) {
+  const has = AI.has();
+  const sheet = modal(`<div class="row"><h3 class="grow" style="font-size:19px">${ic('key', 20)} Khoá AI chấm bài (Google Gemini)</h3><button class="btn sec sm" data-close>Đóng</button></div>
+    <p class="small muted" style="margin-top:6px">App dùng trí tuệ nhân tạo Gemini của Google để <b>chấm và nhận xét bài tự luận</b> (gõ chữ hoặc chụp ảnh bài làm). Mỗi người dùng tự tạo một <b>khoá API miễn phí</b> rồi dán vào đây.</p>
+    <div class="card flat" style="margin-top:10px"><b>Cách lấy khoá (khoảng 1 phút)</b>
+      <ol class="small" style="padding-left:20px;margin:8px 0 0;line-height:1.75">
+        <li>Bấm nút <b>Mở Google AI Studio</b> bên dưới (mở trang mới).</li>
+        <li>Đăng nhập bằng <b>tài khoản Google (Gmail)</b> của em/cô.</li>
+        <li>Bấm nút <b>Create API key</b> (Tạo khoá API). Nếu được hỏi chọn dự án, chọn dự án có sẵn hoặc bấm tạo mới.</li>
+        <li>Khoá hiện ra là một dãy kí tự bắt đầu bằng <b>AIza…</b>. Bấm biểu tượng <b>sao chép</b> bên cạnh khoá.</li>
+        <li>Quay lại app, <b>dán</b> khoá vào ô dưới rồi bấm <b>Lưu và kiểm tra</b>.</li>
+      </ol>
+      <a class="btn" href="${AI_KEY_URL}" target="_blank" rel="noopener noreferrer" style="margin-top:10px">${ic('send', 16)} Mở Google AI Studio</a>
+      <div class="tiny muted" style="margin-top:6px">Địa chỉ: <span style="user-select:all">${AI_KEY_URL}</span></div></div>
+    <label class="f" style="margin-top:12px">Dán khoá API vào đây<input class="inp" id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…" value=""></label>
+    ${has ? `<p class="small" style="margin:6px 0 0">Đang dùng khoá: <b class="num">${esc(AI.masked())}</b></p>` : ''}
+    <label class="f" style="margin-top:10px">Mô hình AI<select class="inp" id="aiModel">${AI_MODELS.map(([v, t]) => `<option value="${v}" ${AI.model() === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <p class="small" id="aiMsg" style="min-height:1.2em;margin:8px 0 0"></p>
+    <div class="row" style="margin-top:6px">${has ? `<button class="btn ghost sm" id="aiDel" style="color:var(--bad)">Xoá khoá khỏi máy này</button>` : ''}<span class="grow"></span><button class="btn sec" data-close>Để sau</button><button class="btn" id="aiSave">Lưu và kiểm tra</button></div>
+    <div class="banner small" style="margin-top:12px"><b>Lưu ý:</b> khoá chỉ được lưu trong trình duyệt của máy này và gửi thẳng tới Google, không gửi cho giáo viên hay ai khác. Không chia sẻ khoá cho người khác. Gói miễn phí có giới hạn số lượt mỗi phút/ngày; nếu báo hết lượt, đợi một lúc rồi thử lại.</div>`);
+  const msg = (t, ok) => { const m = $('#aiMsg', sheet); m.textContent = t; m.style.color = ok ? 'var(--good)' : 'var(--bad)'; };
+  $('#aiSave', sheet).onclick = async () => {
+    const k = $('#aiKey', sheet).value.trim(); const model = $('#aiModel', sheet).value;
+    if (!k && !has) return msg('Hãy dán khoá API vào ô trên.');
+    if (k && !/^\S{20,}$/.test(k)) return msg('Khoá có vẻ chưa đúng: khoá thường dài hơn 30 kí tự và bắt đầu bằng AIza.');
+    const old = AI.key(); AI.save(k || old, model);
+    const b = $('#aiSave', sheet); b.disabled = true; b.textContent = 'Đang kiểm tra…'; msg('', true);
+    try { await AI.test(); msg('Khoá hoạt động tốt. Đã lưu!', true); toast('Đã bật AI chấm bài.'); setTimeout(() => { closeModal(); onSaved ? onSaved() : App.render(true); }, 700); }
+    catch (e) { if (e.code === 'bad_key') AI.save(old, model); msg(e.message || 'Chưa kiểm tra được khoá.'); b.disabled = false; b.textContent = 'Lưu và kiểm tra'; }
+  };
+  if ($('#aiDel', sheet)) $('#aiDel', sheet).onclick = () => { AI.clear(); toast('Đã xoá khoá AI khỏi máy này.'); closeModal(); App.render(true); };
+}
+/* Thẻ giới thiệu AI hiện khi chưa có khoá */
+function aiPromoCard(role) {
+  if (AI.has() || LS.get('toan10_ai_hide', false)) return '';
+  return `<div class="card" style="margin-bottom:12px;border-color:var(--brand)"><div class="row"><span class="fi" style="width:42px;height:42px;border-radius:13px;display:grid;place-items:center;color:#fff;background:linear-gradient(140deg,var(--hero1),var(--hero3))">${ic('key', 22)}</span>
+    <div class="grow"><b>Bật AI chấm bài tự luận</b><div class="small muted">${role === 'teacher' ? 'AI gợi ý điểm và nhận xét cho câu tự luận, giúp cô chấm nhanh hơn.' : 'Gõ hoặc chụp ảnh bài tự luận, AI chấm điểm và chỉ ra chỗ sai ngay.'} Chỉ cần một khoá miễn phí từ Google AI Studio.</div></div></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" data-aikey>Hướng dẫn lấy khoá</button><button class="btn ghost sm" data-aihide>Để sau</button></div></div>`;
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-aikey]')) openAiKey();
+  if (e.target.closest('[data-aihide]')) { LS.set('toan10_ai_hide', true); App.render(true); }
+});
+function aiResultHtml(r) {
+  if (!r) return '';
+  if (r.loading) return `<div class="fb sol"><b class="h">AI đang chấm bài…</b>Vui lòng đợi vài giây.</div>`;
+  if (r.error) return `<div class="fb no"><b class="h">Chưa chấm được</b>${esc(r.error)}</div>`;
+  return `<div class="fb ${r.score >= r.max * 0.8 ? 'ok' : r.score > 0 ? 'sol' : 'no'}"><b class="h">AI chấm: ${fmtScore(r.score)}/${fmtScore(r.max)} điểm</b>${esc(r.feedback)}${r.steps && r.steps.length ? `<ul class="small" style="margin:6px 0 0;padding-left:18px">${r.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}<div class="tiny muted" style="margin-top:6px">Điểm do AI gợi ý, chỉ mang tính tham khảo.</div></div>`;
+}
+
+/* ================= TÀI KHOẢN GIÁO VIÊN: email + mật khẩu, đổi mật khẩu, quên mật khẩu ================= */
+async function teacherEmailOk(e) { return (await sha('mail:' + String(e || '').trim().toLowerCase())) === TEACHER_EMAIL_HASH; }
+async function teacherPassOk(p) { return (await sha('pw:' + String(p || ''))) === (settings().passHash || DEFAULT_PASS_HASH); }
+async function setTeacherPass(p) { await Store.put('settings', 'main', Object.assign({}, settings(), { passHash: await sha('pw:' + p) })); }
+function passProblem(p) { if (String(p).length < 6) return 'Mật khẩu mới cần ít nhất 6 kí tự.'; if (/^(\d)\1+$/.test(p) || /^(123456|password|matkhau)/i.test(p)) return 'Mật khẩu quá dễ đoán, cô chọn mật khẩu khác nhé.'; return ''; }
+function mailCfg() { const m = settings().mail || {}; return { service: m.service || EMAILJS_DEFAULT.service, template: m.template || EMAILJS_DEFAULT.template, key: m.key || EMAILJS_DEFAULT.key }; }
+function mailReady() { const m = mailCfg(); return !!(m.service && m.template && m.key); }
+async function sendResetMail(code) {
+  const m = mailCfg(); let res;
+  try {
+    res = await fetch('https://api.emailjs.com/api/v1.0/email/send', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ service_id: m.service, template_id: m.template, user_id: m.key, template_params: { reset_code: code, app_name: settings().appName, expires: '15 phút', time: new Date().toLocaleString('vi-VN') } }) });
+  } catch (e) { throw new Error('Không kết nối được dịch vụ gửi mail. Hãy kiểm tra mạng (tính năng này chỉ chạy trên bản website, ví dụ link Vercel).'); }
+  if (!res.ok) { const t = await res.text().catch(() => ''); throw new Error('Dịch vụ gửi mail báo lỗi (' + res.status + '): ' + t.slice(0, 140)); }
+}
+function randCode() { const a = new Uint32Array(1); crypto.getRandomValues(a); return String(100000 + a[0] % 900000); }
+
+/* Quên mật khẩu: gửi mã 6 số về Gmail → nhập mã → đặt mật khẩu mới */
+function openForgot(prefill) {
+  const sheet = modal(`<div class="row"><h3 class="grow" style="font-size:19px">Quên mật khẩu giáo viên</h3><button class="btn sec sm" data-close>Đóng</button></div>
+    <div id="fgStep"></div>`);
+  const step1 = () => {
+    $('#fgStep', sheet).innerHTML = `<p class="small muted">Nhập email tài khoản giáo viên. App sẽ gửi <b>mã khôi phục 6 số</b> về hộp thư Gmail của cô (hiệu lực 15 phút).</p>
+      <label class="f">Email giáo viên<input class="inp" id="fgMail" type="email" autocomplete="username" value="${esc(prefill || '')}"></label>
+      <p class="small" id="fgMsg" style="min-height:1.2em;margin:8px 0 0;color:var(--bad)"></p>
+      <div class="row" style="justify-content:flex-end"><button class="btn" id="fgSend">Gửi mã về Gmail</button></div>`;
+    $('#fgSend', sheet).onclick = async () => {
+      const msg = t => { $('#fgMsg', sheet).textContent = t; };
+      if (!(await teacherEmailOk($('#fgMail', sheet).value))) return msg('Email này không phải tài khoản giáo viên của app.');
+      if (!mailReady()) return msg('App chưa được cài dịch vụ gửi mail (EmailJS), nên chưa gửi được mã. Hãy liên hệ người quản trị app để cài đặt.');
+      const b = $('#fgSend', sheet); b.disabled = true; b.textContent = 'Đang gửi…';
+      const code = randCode();
+      try { await sendResetMail(code); LS.set('t10_reset', { h: await sha('code:' + code), exp: Date.now() + 15 * 60000, tries: 0 }); step2(); }
+      catch (e) { msg(e.message); b.disabled = false; b.textContent = 'Gửi mã về Gmail'; }
+    };
+  };
+  const step2 = () => {
+    $('#fgStep', sheet).innerHTML = `<div class="banner small">Đã gửi mã khôi phục về Gmail của cô. Hãy mở hộp thư (xem cả mục <b>Thư rác/Spam</b>) và nhập mã dưới đây.</div>
+      <label class="f" style="margin-top:10px">Mã khôi phục 6 số<input class="inp num" id="fgCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+      <label class="f" style="margin-top:8px">Mật khẩu mới (ít nhất 6 kí tự)<input class="inp" id="fgPw1" type="password" autocomplete="new-password"></label>
+      <label class="f" style="margin-top:8px">Nhập lại mật khẩu mới<input class="inp" id="fgPw2" type="password" autocomplete="new-password"></label>
+      <p class="small" id="fgMsg" style="min-height:1.2em;margin:8px 0 0;color:var(--bad)"></p>
+      <div class="row" style="justify-content:flex-end"><button class="btn sec" id="fgBack">Gửi lại mã</button><button class="btn" id="fgOk">Đặt mật khẩu mới</button></div>`;
+    $('#fgBack', sheet).onclick = step1;
+    $('#fgOk', sheet).onclick = async () => {
+      const msg = t => { $('#fgMsg', sheet).textContent = t; };
+      const r = LS.get('t10_reset', null); if (!r || Date.now() > r.exp) return msg('Mã đã hết hạn. Bấm “Gửi lại mã”.');
+      if (r.tries >= 5) return msg('Nhập sai quá nhiều lần. Bấm “Gửi lại mã”.');
+      if ((await sha('code:' + $('#fgCode', sheet).value.trim())) !== r.h) { r.tries++; LS.set('t10_reset', r); return msg('Mã khôi phục chưa đúng.'); }
+      const p1 = $('#fgPw1', sheet).value, p2 = $('#fgPw2', sheet).value; const pb = passProblem(p1); if (pb) return msg(pb); if (p1 !== p2) return msg('Hai lần nhập mật khẩu chưa khớp.');
+      try { await setTeacherPass(p1); } catch (e) { return msg('Không lưu được mật khẩu mới.'); }
+      LS.del('t10_reset'); closeModal(); toast('Đã đặt mật khẩu mới.'); App.login({ role: 'teacher' });
+    };
+  };
+  step1();
+}
+
+/* Khối cài đặt trong trang Cài đặt của giáo viên */
+function accountSettingsHtml() {
+  const m = mailCfg();
+  return `<div class="card" style="margin-top:12px"><h3>Đổi mật khẩu giáo viên</h3><p class="small muted" style="margin-top:0">Tài khoản: email Gmail của cô (chỉ email này đăng nhập được trang giáo viên).</p>
+      <form id="fp" class="grid2" style="margin-top:8px"><label class="f">Mật khẩu hiện tại<input class="inp" type="password" id="p0" autocomplete="current-password"></label><label class="f">Mật khẩu mới (ít nhất 6 kí tự)<input class="inp" type="password" id="p1" autocomplete="new-password"></label><label class="f">Nhập lại mật khẩu mới<input class="inp" type="password" id="p2" autocomplete="new-password"></label><div class="row" style="align-items:flex-end"><button class="btn" type="submit">Đổi mật khẩu</button></div></form></div>
+    <div class="card" style="margin-top:12px"><h3>Gửi mã khôi phục về Gmail khi quên mật khẩu</h3>
+      <p class="small"><b>Trạng thái:</b> ${mailReady() ? '<span class="pill p-good">Đã cài đặt</span>' : '<span class="pill p-warn">Chưa cài đặt</span>'}. App dùng dịch vụ miễn phí <b>EmailJS</b> để gửi mã từ chính Gmail của cô tới Gmail của cô.</p>
+      <details${mailReady() ? '' : ' open'}><summary style="cursor:pointer;font-weight:700">Hướng dẫn cài đặt (khoảng 10 phút)</summary>
+        <ol class="small" style="padding-left:20px;line-height:1.75;margin:8px 0">
+          <li>Mở <a href="https://www.emailjs.com/" target="_blank" rel="noopener noreferrer">emailjs.com</a> → bấm <b>Sign Up</b> (miễn phí) và đăng ký bằng Gmail của cô.</li>
+          <li>Vào mục <b>Email Services</b> → <b>Add New Service</b> → chọn <b>Gmail</b> → bấm <b>Connect Account</b>, đăng nhập Gmail của cô và cho phép gửi thư → bấm <b>Create Service</b>. Sao chép <b>Service ID</b> (dạng <i>service_xxxx</i>).</li>
+          <li>Vào <b>Email Templates</b> → <b>Create New Template</b>. Ở ô <b>To Email</b> gõ đúng địa chỉ Gmail của cô. Ô <b>Subject</b> gõ: <code>Mã khôi phục mật khẩu {{app_name}}</code>. Phần nội dung gõ: <code>Mã khôi phục của cô là: {{reset_code}}. Mã có hiệu lực {{expires}}.</code> → bấm <b>Save</b>. Sao chép <b>Template ID</b> (dạng <i>template_xxxx</i>).</li>
+          <li>Vào <b>Account</b> → thẻ <b>General</b> → sao chép <b>Public Key</b>.</li>
+          <li>Dán 3 mã vào các ô dưới → bấm <b>Lưu</b> → bấm <b>Gửi email thử</b> và kiểm tra hộp thư.</li>
+        </ol>
+        <p class="tiny muted">Vì người nhận được ghi cố định trong mẫu thư, mã khôi phục chỉ bao giờ được gửi tới Gmail của cô.</p></details>
+      <div class="grid3" style="margin-top:8px"><label class="f">Service ID<input class="inp" id="mjS" value="${esc(m.service)}" placeholder="service_…"></label><label class="f">Template ID<input class="inp" id="mjT" value="${esc(m.template)}" placeholder="template_…"></label><label class="f">Public Key<input class="inp" id="mjK" value="${esc(m.key)}"></label></div>
+      <div class="row" style="margin-top:10px"><button class="btn sm" id="mjSave">Lưu</button><button class="btn sec sm" id="mjTest" ${mailReady() ? '' : 'disabled'}>Gửi email thử</button><span class="small" id="mjMsg"></span></div></div>`;
+}
+function bindAccountSettings(el) {
+  $('#fp', el).onsubmit = async e => {
+    e.preventDefault();
+    if (!(await teacherPassOk($('#p0', el).value))) return toast('Mật khẩu hiện tại chưa đúng.');
+    const n = $('#p1', el).value; const pb = passProblem(n); if (pb) return toast(pb); if (n !== $('#p2', el).value) return toast('Hai lần nhập mật khẩu mới chưa khớp.');
+    await setTeacherPass(n); ['p0', 'p1', 'p2'].forEach(id => $('#' + id, el).value = ''); toast('Đã đổi mật khẩu.');
+  };
+  $('#mjSave', el).onclick = async () => { await Store.put('settings', 'main', Object.assign({}, settings(), { mail: { service: $('#mjS', el).value.trim(), template: $('#mjT', el).value.trim(), key: $('#mjK', el).value.trim() } })); toast('Đã lưu cài đặt gửi mail.'); App.render(true); };
+  $('#mjTest', el).onclick = async () => { const s = $('#mjMsg', el); s.textContent = 'Đang gửi…'; s.style.color = ''; try { await sendResetMail('123456 (thư thử nghiệm)'); s.textContent = 'Đã gửi. Cô mở Gmail kiểm tra nhé.'; s.style.color = 'var(--good)'; } catch (e) { s.textContent = e.message; s.style.color = 'var(--bad)'; } };
 }
 
 /* ================= ỨNG DỤNG: PHIÊN, ĐIỀU HƯỚNG, HỌC SINH ================= */
@@ -2984,11 +3193,13 @@ function renderLogin(root) {
       <p class="small" id="lgErr" style="color:var(--bad);min-height:1em;margin:0"></p>
       <button class="btn block" type="submit">Vào học</button></form>
       ${S.allowGuest ? `<div class="row" style="margin-top:12px;justify-content:center"><button class="btn ghost sm" id="btnGuest">Học thử không cần tài khoản</button></div>` : `<p class="small muted" style="margin:12px 0 0;text-align:center">Chỉ học sinh có tài khoản do cô cấp mới vào được. Em chưa có tài khoản hoặc quên mật khẩu, hãy báo cô giáo.</p>`}` : `
-      <form id="fGV" class="col">${S.pinHash ? `<label class="f">Mã PIN giáo viên<input class="inp" id="lgPin" type="password" inputmode="numeric" autocomplete="current-password" required></label>` :
-        `<p class="small">Lần đầu sử dụng: cô hãy tạo mã PIN (ít nhất 4 chữ số) để bảo vệ trang quản trị.</p><label class="f">Tạo mã PIN<input class="inp" id="lgPin" type="password" inputmode="numeric" minlength="4" autocomplete="new-password" required></label><label class="f">Nhập lại mã PIN<input class="inp" id="lgPin2" type="password" inputmode="numeric" autocomplete="new-password" required></label>`}
+      <form id="fGV" class="col"><label class="f">Email giáo viên<input class="inp" id="lgMail" type="email" autocomplete="username" placeholder="Địa chỉ Gmail của cô" required></label>
+      <label class="f">Mật khẩu<input class="inp" id="lgPw" type="password" autocomplete="current-password" required></label>
       <p class="small" id="lgErr" style="color:var(--bad);min-height:1em;margin:0"></p>
-      <button class="btn block" type="submit">${S.pinHash ? 'Vào trang giáo viên' : 'Tạo PIN và vào'}</button></form>`}
+      <button class="btn block" type="submit">Vào trang giáo viên</button>
+      <button type="button" class="btn ghost sm" id="btnForgot" style="align-self:center">Quên mật khẩu?</button></form>`}
     </div>
+    <div class="row" style="justify-content:center"><button class="btn ghost sm" data-aikey>${ic('key', 16)} ${AI.has() ? 'AI chấm bài: đã bật' : 'Bật AI chấm bài (khoá Google AI Studio)'}</button></div>
     <p class="tiny muted" style="text-align:center">${Store.mode === 'cloud' ? 'Dữ liệu lớp học được đồng bộ trực tuyến cho mọi người mở trang này.' : 'Chế độ trên máy này: dữ liệu lưu trong trình duyệt của thiết bị.'}${Store.stale ? ' · Chưa tải xong dữ liệu mới nhất.' : ''}</p>
   </div></div>`;
   $$('[data-lt]', root).forEach(b => b.onclick = () => { App.p.ltab = b.dataset.lt; App.render(); });
@@ -3005,13 +3216,12 @@ function renderLogin(root) {
   }
   if ($('#fGV')) {
     $('#fGV').onsubmit = async e => {
-      e.preventDefault(); const pin = $('#lgPin').value.trim();
-      if (!S.pinHash) {
-        if (pin.length < 4) return err('PIN cần ít nhất 4 chữ số.'); if (pin !== $('#lgPin2').value.trim()) return err('Hai lần nhập PIN chưa khớp.');
-        try { await Store.put('settings', 'main', Object.assign({}, S, { pinHash: await sha(pin) })); } catch (x) { return err('Không lưu được PIN (có thể bạn chỉ có quyền xem).'); }
-        App.login({ role: 'teacher' });
-      } else { if (await sha(pin) !== S.pinHash) return err('Mã PIN chưa đúng.'); App.login({ role: 'teacher' }); }
+      e.preventDefault(); const mail = $('#lgMail').value, pw = $('#lgPw').value;
+      if (!(await teacherEmailOk(mail))) return err('Email này không phải tài khoản giáo viên của app.');
+      if (!(await teacherPassOk(pw))) return err('Mật khẩu chưa đúng. Bấm “Quên mật khẩu?” nếu cô không nhớ.');
+      App.login({ role: 'teacher' });
     };
+    $('#btnForgot').onclick = () => openForgot($('#lgMail').value);
   }
 }
 
@@ -3037,6 +3247,7 @@ function renderStudent(root) {
   root.innerHTML = `<header class="topbar"><div class="in">
       ${['lesson', 'asg', 'result'].includes(v) ? `<button class="iconbtn" id="btnBack" aria-label="Quay lại">${ic('back')}</button>` : ''}
       <div class="grow"><div class="t">${esc(S.appName)}</div><div class="s">${guest() ? 'Chế độ học thử' : esc(me.name) + ' · ' + esc((Store.get('classes', me.classId) || {}).name || '')}</div></div>
+      <button class="iconbtn" data-aikey title="${AI.has() ? 'Khoá AI: đã bật' : 'Bật AI chấm bài'}" aria-label="Khoá AI chấm bài" style="position:relative">${ic('key')}${AI.has() ? '<span style="position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--gold)"></span>' : ''}</button>
       <span class="chip-star">${ic('star', 16, true)}<span id="hdrStars" class="num">${myStars()}</span></span></div></header>
     <div class="sshell">${v === 'exam' ? '' : `<nav class="side sside" aria-label="Menu chính">${tabs.map(t => `<button class="${active === t[0] ? 'on' : ''}" data-nav="${t[0]}" style="position:relative">${ic(t[2], 19)}<span>${t[1]}</span>${t[0] === 'tasks' && pending ? `<span class="pill p-bad" style="margin-left:auto;padding:1px 7px">${pending}</span>` : ''}</button>`).join('')}</nav>`}
     <main class="smain"><div class="wrap" id="sv"></div></main></div>
@@ -3062,6 +3273,7 @@ function sHome(el, me) {
       <button data-go2="learn" data-tab2="tt"><span class="fi">${ic('task', 24)}</span>Luyện tập</button>
       <button data-go2="tasks"><span class="fi">${ic('chart', 24)}</span>Đánh giá</button></nav>
     <div style="height:14px"></div>
+    ${aiPromoCard('student')}
     ${!seenGuide ? `<div class="card" style="border-color:var(--brand);margin-bottom:12px"><h3>Chào mừng em đến với lớp Toán 10 của cô ${esc(TEACHER_NAME)}!</h3>
       <ol class="small" style="padding-left:20px;margin:6px 0"><li><b>Học</b>: đọc lý thuyết tóm tắt và ví dụ mẫu của từng bài theo SGK.</li><li><b>Thực hành</b>: làm câu hỏi nhanh, biết đúng/sai ngay, có gợi ý.</li><li><b>Bài tập</b>: làm bài cô giao trước hạn để nhận điểm và sao.</li><li><b>Thi đua</b>: tích sao để lên cấp, nhận huy hiệu từng chương.</li></ol>
       <button class="btn sm" id="gotIt">Em đã hiểu</button></div>` : ''}
@@ -3350,6 +3562,7 @@ function sMe(el, me) {
     <div class="row">${AVA_SYMS.map(s => `<button class="iconbtn" data-sym="${esc(s)}" aria-label="Biểu tượng ${esc(s)}" style="padding:2px;${a.sym === s ? 'outline:3px solid var(--brand);border-radius:50%' : ''}">${avatarHtml({ avatar: { sym: s, color: a.color || 0 } })}</button>`).join('')}</div>
     <div class="row" style="margin-top:8px">${[0, 1, 2, 3, 4, 5].map(c => `<button class="iconbtn" data-col="${c}" aria-label="Màu ${c + 1}" style="padding:2px;${(a.color || 0) === c ? 'outline:3px solid var(--ink);border-radius:50%' : ''}"><span class="ava a${c}" style="width:28px;height:28px"></span></button>`).join('')}</div></div>
     ${guest() ? '' : `<div class="card" style="margin-top:12px"><h3>Đổi mật khẩu</h3><form id="fPw" class="col"><label class="f">Mật khẩu hiện tại<input class="inp" id="pw0" type="password" autocomplete="current-password" required></label><label class="f">Mật khẩu mới (ít nhất 6 kí tự)<input class="inp" id="pw1" type="password" minlength="6" autocomplete="new-password" required></label><button class="btn" type="submit">Lưu mật khẩu</button></form></div>`}
+    <div class="card" style="margin-top:12px"><div class="row"><span class="grow"><b>AI chấm bài tự luận</b><br><span class="small muted">${AI.has() ? 'Đã bật · khoá ' + esc(AI.masked()) : 'Chưa bật. Cần khoá miễn phí từ Google AI Studio.'}</span></span><button class="btn ${AI.has() ? 'sec' : ''} sm" data-aikey>${AI.has() ? 'Đổi khoá' : 'Bật AI'}</button></div></div>
     <div class="card" style="margin-top:12px"><div class="row"><span class="grow"><b>Âm thanh đúng/sai</b><br><span class="small muted">Phát tiếng khi kiểm tra đáp án</span></span><label class="sw"><input type="checkbox" id="snd" ${LS.get('toan10_sound', true) ? 'checked' : ''}><span></span></label></div>
       <div class="row" style="margin-top:12px"><span class="grow"><b>Hướng dẫn sử dụng</b><br><span class="small muted">Xem lại màn hướng dẫn ở Trang chủ</span></span><button class="btn sec sm" id="guide">Xem lại</button></div></div>
     ${App.sess.preview ? `<button class="btn block" id="backT" style="margin-top:14px">Về trang giáo viên</button>` : ''}
@@ -3379,6 +3592,7 @@ function renderTeacher(root) {
   const act = ({ 't-results': 't-assign', 't-sub': 't-assign', 't-new': 't-assign' })[v] || v;
   root.innerHTML = `<header class="topbar"><div class="in"><div class="grow"><div class="t">${esc(S.appName)}</div><div class="s">Trang giáo viên · ${esc(S.teacherName)}${S.school ? ' · ' + esc(S.school) : ''}</div></div>
     <span class="pill" style="background:rgba(255,255,255,.18);color:inherit">${Store.mode === 'cloud' ? 'Đồng bộ trực tuyến' : 'Lưu trên máy này'}</span>
+    <button class="iconbtn" data-aikey title="${AI.has() ? 'Khoá AI: đã bật' : 'Bật AI chấm bài'}" aria-label="Khoá AI chấm bài">${ic('key')}</button>
     <button class="iconbtn" id="tLogout" aria-label="Đăng xuất" title="Đăng xuất">${ic('out')}</button></div></header>
     <div class="tshell"><nav class="side">${nav.map(n => `<button class="${act === n[0] ? 'on' : ''}" data-tn="${n[0]}">${ic(n[2], 19)}<span>${n[1]}</span></button>`).join('')}</nav>
     <main class="tmain"><div class="wrap wide" id="tv" style="padding-bottom:40px"></div></main></div>`;
@@ -3397,7 +3611,7 @@ function tHome(el) {
   const subs = Store.all('submissions').filter(s => s.status === 'submitted').sort((a, b) => b.submittedAt - a.submittedAt);
   const today = subs.filter(s => dayStr(s.submittedAt) === dayStr());
   const toGrade = subs.filter(s => s.provisional);
-  el.innerHTML = `<div style="max-width:980px;margin-bottom:16px">${heroHtml()}</div><h2 style="font-size:22px">Chào cô ${esc(TEACHER_NAME)}</h2><p class="muted" style="margin-top:2px">Tổng quan lớp học hôm nay</p>
+  el.innerHTML = `<div style="max-width:980px;margin-bottom:16px">${heroHtml()}</div>${aiPromoCard('teacher')}<h2 style="font-size:22px">Chào cô ${esc(TEACHER_NAME)}</h2><p class="muted" style="margin-top:2px">Tổng quan lớp học hôm nay</p>
     <div class="stats" style="margin-top:12px">
       <div class="card stat"><span class="small muted">Lớp · học sinh</span><b>${cs.length} · ${ss.length}</b></div>
       <div class="card stat"><span class="small muted">Bài đang mở</span><b>${open.length}</b></div>
@@ -3715,11 +3929,23 @@ function tSub(el) {
     <div class="card" style="margin-top:10px"><div class="row"><div class="grow"><div class="bigscore" style="font-size:44px">${fmtScore(sub.score)}</div><div class="small muted">${sub.status === 'doing' ? 'Học sinh đang làm bài' : 'Nộp ' + fmtDT(sub.submittedAt)}${sub.late ? ' · muộn' : ''}${sub.provisional ? ' · <b style="color:var(--warn)">Tạm tính</b>' : ''} · rời màn hình ${sub.leaveCount || 0} lần</div></div></div>
       <label class="f" style="margin-top:10px">Nhận xét của cô<textarea class="inp" id="cmt" style="min-height:60px">${esc(sub.comment || '')}</textarea></label></div>
     ${sub.paper.map((p, i) => { const q = getQ(p.qid); if (!q) return ''; const r = (sub.results || {})[p.qid] || {};
-      const grade = q.t === 'essay' && sub.status === 'submitted' ? `<div class="row" style="margin:-4px 0 14px;justify-content:flex-end"><label class="f" style="flex-direction:row;align-items:center;gap:8px">Điểm câu này (tối đa ${r.max || 1})<input class="inp num" type="number" step="0.25" min="0" max="${r.max || 1}" data-g="${p.qid}" value="${r.teacherPts ?? ''}" style="width:96px"></label></div>` : '';
+      const grade = q.t === 'essay' && sub.status === 'submitted' ? `<div data-aires="${p.qid}" style="margin:-4px 0 8px"></div><div class="row" style="margin:0 0 14px;justify-content:flex-end"><button class="btn star sm" data-aig="${p.qid}">${ic('key', 15)} AI gợi ý điểm</button><label class="f" style="flex-direction:row;align-items:center;gap:8px">Điểm câu này (tối đa ${r.max || 1})<input class="inp num" type="number" step="0.25" min="0" max="${r.max || 1}" data-g="${p.qid}" value="${r.teacherPts ?? ''}" style="width:96px"></label></div>` : '';
       return qHTML(q, { mode: 'review', ans: (sub.answers || {})[p.qid], perm: p.perm, showKey: true, showSol: q.t === 'essay', extra: r.pending ? '<span class="pill p-warn">Chờ chấm</span>' : r.f === 1 ? '<span class="pill p-good">Đúng</span>' : r.f > 0 ? `<span class="pill p-warn">${Math.round(r.f * 100)}%</span>` : r.f === 0 ? '<span class="pill p-bad">Sai</span>' : '' }, i + 1) + grade; }).join('')}
     <div class="row" style="justify-content:flex-end;position:sticky;bottom:0;background:var(--bg);padding:10px 0"><button class="btn" id="saveG" ${sub.status !== 'submitted' ? 'disabled' : ''}>Lưu chấm & nhận xét</button></div>`;
   $('#bk', el).onclick = () => App.go('t-results', { id: sub.asgId });
   $$('[data-sub]', el).forEach(b => b.onclick = () => App.go('t-sub', { sub: b.dataset.sub }));
+  $$('[data-aig]', el).forEach(b => b.onclick = async () => {
+    if (!AI.has()) return openAiKey();
+    const qid = b.dataset.aig; const q = getQ(qid); const r = (sub.results || {})[qid] || {}; const box = $(`[data-aires="${qid}"]`, el);
+    b.disabled = true; box.innerHTML = aiResultHtml({ loading: true });
+    try {
+      const g = await AI.grade(q, (sub.answers || {})[qid], r.max || qPts(q));
+      box.innerHTML = aiResultHtml(g); $(`[data-g="${qid}"]`, el).value = g.score;
+      const cm = $('#cmt', el); if (!cm.value.trim()) cm.value = g.feedback;
+      toast('AI đã gợi ý điểm. Cô kiểm tra lại rồi bấm “Lưu chấm & nhận xét”.');
+    } catch (e) { box.innerHTML = aiResultHtml({ error: (e && e.message) || 'Không chấm được.' }); }
+    b.disabled = false;
+  });
   $('#saveG', el).onclick = async () => {
     const x = clone(Store.get('submissions', sub.id)); x.comment = $('#cmt', el).value;
     $$('[data-g]', el).forEach(inp => { const r = x.results[inp.dataset.g]; if (inp.value !== '') { const v = Math.min(r.max || 1, Math.max(0, parseNum(inp.value) || 0)); r.teacherPts = v; r.pts = v; r.f = v / (r.max || 1); r.pending = false; } });
@@ -3768,16 +3994,17 @@ function tSettings(el) {
     <div class="card" style="margin-top:12px"><h3>Thông tin hiển thị</h3><form id="fs" class="grid2" style="margin-top:8px">
       <label class="f">Tên app<input class="inp" id="sApp" value="${esc(S.appName)}"></label><label class="f">Tên trường<input class="inp" id="sSch" value="${esc(S.school)}" placeholder="vd: Trường THPT …"></label>
       <label class="f">Giáo viên<input class="inp" id="sTn" value="${esc(S.teacherName)}"></label><div class="row" style="align-items:flex-end"><button class="btn" type="submit">Lưu</button></div></form></div>
-    <div class="card" style="margin-top:12px"><h3>Đổi mã PIN giáo viên</h3><form id="fp" class="grid2" style="margin-top:8px"><label class="f">PIN hiện tại<input class="inp" type="password" id="p0" inputmode="numeric" autocomplete="current-password"></label><label class="f">PIN mới (≥ 4 số)<input class="inp" type="password" id="p1" inputmode="numeric" autocomplete="new-password"></label><div class="row" style="align-items:flex-end"><button class="btn" type="submit">Đổi PIN</button></div></form></div>
+    ${accountSettingsHtml()}
     <div class="card" style="margin-top:12px"><h3>Dữ liệu</h3><p class="small muted">Chế độ: <b>${Store.mode === 'cloud' ? 'Đồng bộ trực tuyến (mọi người mở trang này thấy cùng dữ liệu)' : 'Lưu trong trình duyệt máy này'}</b>. ${Store.all('submissions').length} bài làm · ${Store.all('starLogs').length} lượt sao · ${Store.all('students').length} học sinh.</p>
       <div class="row"><button class="btn sec sm" id="bak">Sao lưu toàn bộ (JSON)</button><label class="btn sec sm">Khôi phục từ sao lưu<input type="file" accept=".json" id="rst" hidden></label><button class="btn sec sm" id="xlsAll">Xuất bảng điểm tổng hợp (CSV)</button></div>
       <div class="sec-title">Lưu trữ năm học</div><p class="small muted">Sao lưu rồi xoá bài giao, bài làm, sao và thông báo để bắt đầu năm học mới (giữ lớp, học sinh, câu hỏi tự soạn).</p><button class="btn danger sm" id="arch">Lưu trữ & bắt đầu năm học mới</button></div>
+    <div class="card" style="margin-top:12px"><div class="row"><div class="grow"><h3 style="margin:0">AI chấm bài (Google Gemini)</h3><span class="small muted">${AI.has() ? 'Đã bật trên máy này · khoá ' + esc(AI.masked()) : 'Chưa bật trên máy này.'} Mỗi người dùng (cô, từng học sinh) tự dán khoá của mình trên máy mình dùng.</span></div><button class="btn ${AI.has() ? 'sec' : ''} sm" data-aikey>${AI.has() ? 'Đổi khoá' : 'Bật AI'}</button></div></div>
     <div class="card" style="margin-top:12px"><h3>Quyền truy cập</h3>
       <div class="row" style="margin-top:6px"><span class="grow"><b>Cho phép học thử không cần tài khoản</b><br><span class="small muted">Đang <b>${S.allowGuest ? 'BẬT' : 'TẮT'}</b>. Khi tắt, chỉ học sinh có tài khoản do cô cấp mới đăng nhập, xem bài và làm bài được.</span></span><label class="sw"><input type="checkbox" id="sGuest" ${S.allowGuest ? 'checked' : ''}><span></span></label></div></div>
     <div class="card" style="margin-top:12px"><h3>Xem như học sinh</h3><p class="small muted">Xem trước giao diện học sinh (chỉ cô dùng, không ảnh hưởng dữ liệu lớp). Vào mục <b>Tôi</b> để quay lại trang giáo viên.</p><button class="btn sec sm" id="asStu">Mở giao diện học sinh</button></div>`;
   $('#sGuest', el).onchange = async e => { await Store.put('settings', 'main', Object.assign({}, settings(), { allowGuest: e.target.checked })); toast(e.target.checked ? 'Đã bật học thử.' : 'Đã tắt học thử — chỉ tài khoản do cô cấp mới vào được.'); App.render(true); };
   $('#fs', el).onsubmit = async e => { e.preventDefault(); await Store.put('settings', 'main', Object.assign({}, S, { appName: $('#sApp', el).value.trim() || DEFAULT_SETTINGS.appName, school: $('#sSch', el).value.trim(), teacherName: $('#sTn', el).value.trim() || TEACHER_NAME })); toast('Đã lưu.'); App.render(true); };
-  $('#fp', el).onsubmit = async e => { e.preventDefault(); if (await sha($('#p0', el).value.trim()) !== S.pinHash) return toast('PIN hiện tại chưa đúng.'); const n = $('#p1', el).value.trim(); if (n.length < 4) return toast('PIN mới cần ít nhất 4 số.'); await Store.put('settings', 'main', Object.assign({}, S, { pinHash: await sha(n) })); toast('Đã đổi PIN.'); };
+  bindAccountSettings(el);
   const dump = () => { const o = { app: 'toan10', version: 1, exportedAt: new Date().toISOString() }; COLS.forEach(c => o[c] = Store.data[c]); return JSON.stringify(o); };
   $('#bak', el).onclick = () => saveFile(`sao-luu-toan10-${dayStr()}.json`, dump());
   $('#xlsAll', el).onclick = () => { const asg = Store.all('assignments').filter(a => !a.archived).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)); const rows = [['Lớp', 'Mã', 'Họ tên', 'Tổ'].concat(asg.map(a => a.title)).concat(['Tổng sao'])];
